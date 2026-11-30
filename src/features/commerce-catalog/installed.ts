@@ -5,6 +5,8 @@ import { readCommerceGallery, readCommerceImage } from "./media.js";
 
 const ROUTE = "catalog/public";
 const STATUSES = new Set(["in-stock", "low-stock", "out-of-stock", "available-on-backorder", "availability-unavailable"]);
+/** Commerce list reads stop at 100 pages. A longer cursor chain fails closed. */
+const MAX_INSTALLED_CATALOG_PAGES = 100;
 
 export interface InstalledCatalogContext {
   request: Request;
@@ -39,37 +41,53 @@ function product(value: unknown): PublicCommerceProduct {
   };
 }
 
-/** Public-only SSR dispatch preserves the installed plugin's original context. */
-export async function readInstalledCommerceCatalog({ runtime, request }: InstalledCatalogContext): Promise<PublicCommerceProduct[]> {
+/**
+ * Follow every installed public catalog page, including empty filtered pages.
+ * Dispatch stays on the plugin runtime context: no cookies, credentials, or
+ * shopper query parameters are forwarded.
+ */
+export async function readInstalledCatalogPages({ runtime, request }: InstalledCatalogContext): Promise<unknown[][]> {
   const metadata = runtime?.getPluginRouteMeta(COMMERCE_REGISTRY_RUNTIME_ID, ROUTE);
   if (!runtime || metadata?.public !== true || !metadata.methods?.includes("GET")) {
     throw new Error("Installed public catalog unavailable");
   }
-  const products: PublicCommerceProduct[] = [];
-  const ids = new Set<string>();
+  const pages: unknown[][] = [];
   const cursors = new Set<string>();
   let cursor: string | undefined;
   do {
+    if (pages.length >= MAX_INSTALLED_CATALOG_PAGES) {
+      throw new Error("Installed public catalog page cap exceeded");
+    }
     const url = new URL(`/_emdash/api/plugins/${COMMERCE_REGISTRY_RUNTIME_ID}/${ROUTE}`, request.url);
     if (cursor) url.searchParams.set("cursor", cursor);
-    // No incoming cookies, credentials, query parameters, or shopper capability.
     const result = await runtime.handlePublicPluginApiRoute(
       COMMERCE_REGISTRY_RUNTIME_ID, "GET", ROUTE, new Request(url, { method: "GET" }),
     );
     if (!result.success || !object(result.data) || !Array.isArray(result.data.products) || result.data.products.length > 50) {
       throw new Error("Installed public catalog unavailable");
     }
-    for (const value of result.data.products) {
-      const item = product(value);
-      if (ids.has(item.id)) throw new Error("Duplicate installed catalog identity");
-      ids.add(item.id); products.push(item);
-    }
+    pages.push(result.data.products);
     const next = result.data.cursor;
     if (next !== undefined && (typeof next !== "string" || next.length < 1 || next.length > 1024 || cursors.has(next))) {
       throw new Error("Invalid installed catalog cursor");
     }
-    cursor = next as string | undefined;
+    cursor = typeof next === "string" ? next : undefined;
     if (cursor) cursors.add(cursor);
   } while (cursor !== undefined);
+  return pages;
+}
+
+/** Public-only SSR dispatch preserves the installed plugin's original context. */
+export async function readInstalledCommerceCatalog(context: InstalledCatalogContext): Promise<PublicCommerceProduct[]> {
+  const products: PublicCommerceProduct[] = [];
+  const ids = new Set<string>();
+  for (const page of await readInstalledCatalogPages(context)) {
+    for (const value of page) {
+      const item = product(value);
+      if (ids.has(item.id)) throw new Error("Duplicate installed catalog identity");
+      ids.add(item.id);
+      products.push(item);
+    }
+  }
   return products;
 }

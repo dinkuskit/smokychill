@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readInstalledCommerceCatalog } from "../../src/features/commerce-catalog/installed.js";
+import { readPublicVariantProduct } from "../../src/features/commerce-catalog/variant-public.js";
 import { COMMERCE_REGISTRY_RUNTIME_ID } from "../../src/features/guest-cart/checkout-protocol.js";
 
 const item = (id = "item") => ({ id, name: "Neutral product", sku: "NEUTRAL", price: { currency: "USD", minor: "125" },
@@ -88,5 +89,42 @@ describe("installed Commerce public catalog consumer", () => {
       availability: { status: "in-stock", sellable: true },
       image: null,
     });
+  });
+
+  it("fails closed when the installed catalog cursor chain exceeds 100 pages", async () => {
+    const pages = Array.from({ length: 101 }, (_, index) => ({
+      products: [item(`item-${index}`)],
+      ...(index < 100 ? { cursor: `cursor-${index}` } : {}),
+    }));
+    await expect(readInstalledCommerceCatalog(context(pages))).rejects.toThrow(
+      "Installed public catalog page cap exceeded",
+    );
+  });
+
+  it("finds a named variant product on a later public catalog page", async () => {
+    const ctx = context([
+      { products: [], cursor: "page-2" },
+      { products: [{
+        name: "Herbal Ice Cooling Balm",
+        variants: {
+          productId: "prod-herbal",
+          options: [{ optionId: "strength", label: "Strength", values: [{ valueId: "500", label: "500 mg" }] }],
+          members: [{
+            catalogItemId: "ice-500",
+            sku: "ICE-500",
+            fulfillment: "physical",
+            selections: [{ optionId: "strength", optionLabel: "Strength", valueId: "500", valueLabel: "500 mg" }],
+            price: { currency: "USD", minor: "2400" },
+            availability: { status: "in-stock", sellable: true, listable: true },
+          }],
+        },
+      }] },
+    ]);
+    const product = await readPublicVariantProduct(ctx, "Herbal Ice Cooling Balm");
+    expect(product).toMatchObject({
+      productId: "prod-herbal",
+      members: [{ catalogItemId: "ice-500", sku: "ICE-500" }],
+    });
+    expect(ctx.runtime.handlePublicPluginApiRoute).toHaveBeenCalledTimes(2);
   });
 });

@@ -10,7 +10,7 @@ const expectedPins = {
     "github:dinkuskit/inventory#5889c7d59398376da51ac400d5c1f1214aba2c6b",
 };
 const expectedCommerceCommit =
-  "5ade2bd0e4480b8ec9220c7872d7445e35547a3e";
+  "eafd3e83120c70120ccbe0a8684770b2739a4edf";
 
 const failures = [];
 for (const feature of [

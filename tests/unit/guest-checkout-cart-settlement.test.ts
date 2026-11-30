@@ -85,4 +85,31 @@ describe("confirmed checkout cart cleanup", () => {
     expect(await settleGuestCheckoutCart(writes, f.paid)).toBe(true);
     expect(JSON.parse(f.values.get(GUEST_CART_STORAGE_KEY)!).lines[0].quantity).toBe(3);
   });
+
+  it("does not erase a cart line added while the settlement fingerprint is hashing", async () => {
+    const f = fixture();
+    let armed = true;
+    const storage: GuestCheckoutRetentionStorage = {
+      getItem: (key) => {
+        if (armed && key === GUEST_CART_STORAGE_KEY) {
+          armed = false;
+          queueMicrotask(() => {
+            f.values.set(GUEST_CART_STORAGE_KEY, JSON.stringify({ version: 1, lines: [
+              { id: "purchased", quantity: 2 },
+              { id: "new-item", quantity: 1 },
+              { id: "added-during-settlement", quantity: 1 },
+            ] }));
+          });
+        }
+        return f.storage.getItem(key);
+      },
+      setItem: (key, value) => f.storage.setItem(key, value),
+    };
+    expect(await settleGuestCheckoutCart(storage, f.paid)).toBe(false);
+    expect(JSON.parse(f.values.get(GUEST_CART_STORAGE_KEY)!).lines).toEqual([
+      { id: "purchased", quantity: 2 },
+      { id: "new-item", quantity: 1 },
+      { id: "added-during-settlement", quantity: 1 },
+    ]);
+  });
 });

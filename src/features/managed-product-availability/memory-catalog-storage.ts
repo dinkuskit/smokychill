@@ -35,6 +35,52 @@ function primitiveMatches(
   return value === expected;
 }
 
+const DEFAULT_QUERY_LIMIT = 50;
+const MAX_QUERY_LIMIT = 100;
+
+function queryLimit(limit: number | undefined): number {
+  if (limit === undefined) return DEFAULT_QUERY_LIMIT;
+  if (!Number.isSafeInteger(limit) || limit < 1) {
+    throw new Error("query limit must be a positive integer");
+  }
+  return Math.min(limit, MAX_QUERY_LIMIT);
+}
+
+function paginateRecords<T>(
+  entries: readonly (readonly [string, T])[],
+  options: { limit?: number; cursor?: string; orderBy?: Record<string, "asc" | "desc"> },
+): { items: { id: string; data: T }[]; cursor?: string; hasMore: boolean } {
+  if (options.orderBy !== undefined && Object.keys(options.orderBy).length > 0) {
+    throw new Error("memory catalog query does not support orderBy");
+  }
+  const limit = queryLimit(options.limit);
+  let start = 0;
+  if (options.cursor !== undefined) {
+    if (options.cursor.length < 1 || options.cursor.length > 1024) {
+      throw new Error("query cursor is invalid");
+    }
+    const index = entries.findIndex(([id]) => id === options.cursor);
+    if (index < 0) throw new Error("query cursor is invalid");
+    start = index + 1;
+  }
+  const slice = entries.slice(start, start + limit);
+  const hasMore = start + limit < entries.length;
+  const cursor = hasMore ? slice.at(-1)?.[0] : undefined;
+  return {
+    items: slice.map(([id, data]) => ({ id, data: structuredClone(data) })),
+    ...(cursor !== undefined ? { cursor } : {}),
+    hasMore,
+  };
+}
+
+function matchesWhere(record: object, where: Record<string, unknown>): boolean {
+  return Object.entries(where).every(([field, expected]) =>
+    typeof expected === "object" && expected !== null
+      ? false
+      : primitiveMatches(record, field, expected as string | number | boolean | null),
+  );
+}
+
 export type MemoryCatalogStorage = CatalogStorage &
   ConfigureInventoryCatalogStorage;
 
@@ -99,18 +145,8 @@ export function createMemoryCatalogStorage(): MemoryCatalogStorage {
 
     async query(options = {}) {
       const where = options.where ?? {};
-      const limit = options.limit ?? 50;
-      const items = [...records.entries()]
-        .filter(([, record]) =>
-          Object.entries(where).every(([field, expected]) =>
-            typeof expected === "object" && expected !== null
-              ? false
-              : primitiveMatches(record, field, expected),
-          ),
-        )
-        .slice(0, limit)
-        .map(([id, data]) => ({ id, data: structuredClone(data) }));
-      return { items, hasMore: false };
+      const matched = [...records.entries()].filter(([, record]) => matchesWhere(record, where));
+      return paginateRecords(matched, options);
     },
   };
 }
@@ -147,18 +183,8 @@ function createMemoryConfigurationStorage(): StoreInventoryConfigurationStorage 
 
     async query(options = {}) {
       const where = options.where ?? {};
-      const limit = options.limit ?? 50;
-      const items = [...records.entries()]
-        .filter(([, record]) =>
-          Object.entries(where).every(([field, expected]) =>
-            typeof expected === "object" && expected !== null
-              ? false
-              : primitiveMatches(record, field, expected),
-          ),
-        )
-        .slice(0, limit)
-        .map(([id, data]) => ({ id, data: structuredClone(data) }));
-      return { items, hasMore: false };
+      const matched = [...records.entries()].filter(([, record]) => matchesWhere(record, where));
+      return paginateRecords(matched, options);
     },
   };
 }
@@ -201,18 +227,8 @@ function createMemoryClaimStorage(): ConfigureInventoryClaimStorage {
 
     async query(options = {}) {
       const where = options.where ?? {};
-      const limit = options.limit ?? 50;
-      const items = [...records.entries()]
-        .filter(([, record]) =>
-          Object.entries(where).every(([field, expected]) =>
-            typeof expected === "object" && expected !== null
-              ? false
-              : primitiveMatches(record, field, expected),
-          ),
-        )
-        .slice(0, limit)
-        .map(([id, data]) => ({ id, data: structuredClone(data) }));
-      return { items, hasMore: false };
+      const matched = [...records.entries()].filter(([, record]) => matchesWhere(record, where));
+      return paginateRecords(matched, options);
     },
   };
 }

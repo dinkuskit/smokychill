@@ -19,8 +19,7 @@ import {
   type StoreInventoryConfigurationRecord,
   type StorefrontAvailabilitySettingsRecord,
 } from "@dinkuskit/commerce";
-import { COMMERCE_REGISTRY_RUNTIME_ID } from "../guest-cart/checkout-protocol.js";
-import type { InstalledCatalogContext } from "./installed.js";
+import { readInstalledCatalogPages, type InstalledCatalogContext } from "./installed.js";
 
 export interface PublicStrengthMember {
   catalogItemId: string;
@@ -142,20 +141,17 @@ export async function readPublicVariantProduct(
     return readNativeVariantProduct(productName);
   }
 
-  const route = "catalog/public";
-  const pluginId = COMMERCE_REGISTRY_RUNTIME_ID;
-  const metadata = context.runtime?.getPluginRouteMeta(pluginId, route);
-  if (!context.runtime || metadata?.public !== true || !metadata.methods?.includes("GET")) return null;
-  const result = await context.runtime.handlePublicPluginApiRoute(
-    pluginId,
-    "GET",
-    route,
-    new Request(new URL(`/_emdash/api/plugins/${pluginId}/${route}`, context.request.url), { method: "GET" }),
-  );
-  if (!result.success || !object(result.data) || !Array.isArray(result.data.products)) return null;
-  const product = result.data.products.find((candidate) =>
-    object(candidate) && candidate.name === productName && object(candidate.variants),
-  );
+  const pages = await readInstalledCatalogPages(context);
+  let product: Record<string, unknown> | undefined;
+  for (const page of pages) {
+    const match = page.find((candidate) =>
+      object(candidate) && candidate.name === productName && object(candidate.variants),
+    );
+    if (object(match)) {
+      product = match;
+      break;
+    }
+  }
   if (!object(product) || !object(product.variants) || typeof product.variants.productId !== "string" ||
       !Array.isArray(product.variants.options) || !Array.isArray(product.variants.members)) return null;
   const members = product.variants.members.flatMap((member): PublicStrengthMember[] => {
